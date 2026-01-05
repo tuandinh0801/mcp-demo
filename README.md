@@ -4,9 +4,20 @@ A TypeScript demo showing three approaches to tool integration with LLMs:
 
 1. **Section 1: Local Tools** - Tools defined and executed locally with OpenAI SDK
 2. **Section 2: MCP Server** - Tools exposed via Model Context Protocol (HTTP)
-3. **Section 3: Prompt Engineering** - How prompts affect LLM tool usage behavior
+3. **Section 3: ReAct Agent** - LangChain agent with automatic reasoning and tool orchestration
 
 All demos use the [Open-Meteo Weather API](https://open-meteo.com/) (free, no API key required).
+
+
+## Configuration
+
+Create a `.env` file (copy from `.env.example`):
+
+```env
+LLM_API_BASE_URL=https://your-api-endpoint.com/v1
+LLM_API_KEY=your-api-key
+LLM_MODEL=claude-sonnet-4-5-20250929
+```
 
 ## Quick Start
 
@@ -23,8 +34,8 @@ npm run dev:mcp-server
 # Section 2: Test MCP client (in another terminal)
 npm run dev:mcp-client
 
-# Section 3: Run prompt engineering demo
-npm run dev:prompt-engineering
+# Section 3: Run ReAct agent demo
+npm run dev:react-agent
 ```
 
 ## Project Structure
@@ -46,12 +57,7 @@ src/
 │
 └── section3-prompt-engineering/
     ├── index.ts                    # Interactive demo menu
-    ├── tools.ts                    # Extended tools (+ date, historical)
-    ├── demo-runner.ts              # Comparison logic
-    └── prompts/
-        ├── tool-selection.ts       # Pattern 1 prompts
-        ├── chain-of-thought.ts     # Pattern 2 prompts
-        └── error-handling.ts       # Pattern 3 prompts
+    └── react-agent.ts              # LangChain ReAct agent implementation
 ```
 
 ---
@@ -192,106 +198,143 @@ Then type your weather questions interactively - just like Section 1!
 
 ---
 
-## Section 3: Prompt Engineering
+## Section 3: ReAct Agent
 
-This section demonstrates how different system prompts affect LLM behavior when using tools. It includes side-by-side comparisons to show the impact of prompt design.
+This section demonstrates the **ReAct (Reasoning + Acting)** pattern using LangChain. Instead of complex prompts to guide the LLM, we use an agent architecture that automatically handles multi-step reasoning.
 
-### New Tools
+### Key Insight
 
-| Tool | Description | Purpose |
-|------|-------------|---------|
-| `get_current_date` | Get current date/time | For calculating "yesterday", "last week" |
-| `get_historical_weather` | Weather for past dates | Data from 1940 to 5 days ago |
+> **Simple prompts work well when the architecture handles reasoning.**
 
-### Pattern 1: Tool Selection
+The ReAct pattern interleaves thinking and acting:
+1. **Thought**: Agent reasons about what to do
+2. **Action**: Agent calls a tool
+3. **Observation**: Agent receives tool result
+4. **Repeat** until task is complete
 
-How prompts guide which tool the LLM picks:
+### ReAct Architecture
 
-```mermaid
-flowchart LR
-    Q["Weather in Paris?"]
-
-    subgraph minimal["Minimal Prompt"]
-        M[LLM decides freely]
-    end
-
-    subgraph guided["Guided Prompt"]
-        G[Follow decision tree]
-    end
-
-    Q --> minimal --> R1[get_weather_by_city]
-    Q --> guided --> R2[get_weather_by_city]
-
-    style minimal fill:#ffcdd2
-    style guided fill:#c8e6c9
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                        ReAct Pattern                                │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│   User Query                                                        │
+│       │                                                             │
+│       ▼                                                             │
+│   ┌───────────────────────────────────────┐                         │
+│   │           LLM (with tools)            │                         │
+│   │                                       │                         │
+│   │  Thought: "I need to get today's     │                         │
+│   │           date first..."              │                         │
+│   │                                       │                         │
+│   │  Action:  get_current_date()         │◄────────┐               │
+│   └───────────────────────────────────────┘         │               │
+│       │                                             │               │
+│       ▼                                             │               │
+│   ┌───────────────────────────────────────┐         │               │
+│   │         Tool Execution                │         │               │
+│   │                                       │         │               │
+│   │  Observation: {                       │         │               │
+│   │    "current_date": "2025-01-04"      │         │               │
+│   │  }                                    │         │ Loop until    │
+│   └───────────────────────────────────────┘         │ complete      │
+│       │                                             │               │
+│       ▼                                             │               │
+│   ┌───────────────────────────────────────┐         │               │
+│   │           LLM (continues)             │         │               │
+│   │                                       │         │               │
+│   │  Thought: "Now I can calculate       │         │               │
+│   │           yesterday = 2025-01-03"     │         │               │
+│   │                                       │         │               │
+│   │  Action:  get_historical_weather()   │─────────┘               │
+│   └───────────────────────────────────────┘                         │
+│       │                                                             │
+│       ▼                                                             │
+│   Final Response                                                    │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
-### Pattern 2: Chain of Thought
+### Simple System Prompt
 
-Multi-step reasoning for complex queries like "What was the weather yesterday in Tokyo?"
+```typescript
+const SIMPLE_SYSTEM_PROMPT = `You are a helpful weather assistant.
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant LLM
-    participant T1 as get_current_date
-    participant T2 as get_historical_weather
+Available capabilities:
+- Current weather for any city or coordinates
+- Historical weather data (from 1940 to 5 days ago)
 
-    User->>LLM: "Weather yesterday in Tokyo?"
+When asked about past dates (yesterday, last week, etc.):
+1. First get the current date
+2. Calculate the target date
+3. Fetch historical weather
 
-    Note over LLM: Without CoT prompt:<br/>May guess dates or fail
-
-    Note over LLM: With CoT prompt:<br/>Step-by-step reasoning
-
-    LLM->>T1: get_current_date()
-    T1-->>LLM: {date: "2024-01-15"}
-
-    Note over LLM: Calculate: yesterday = 2024-01-14
-
-    LLM->>T2: get_historical_weather({city: "Tokyo", date: "2024-01-14"})
-    T2-->>LLM: {temp_max: 8, temp_min: 2, condition: "Clear"}
-
-    LLM->>User: "Yesterday (Jan 14) in Tokyo was 2-8°C and clear."
+Always be helpful and explain the weather conditions clearly.`;
 ```
-
-### Pattern 3: Error Handling
-
-Graceful handling of edge cases:
-
-| Prompt Style | Behavior | User Experience |
-|--------------|----------|-----------------|
-| No Handling | Raw API errors | Confusing |
-| Basic | Apologizes | Acceptable |
-| Proactive | Validates first | Good |
-| Graceful | Explains + suggests alternatives | Excellent |
 
 ### Example Output
 
 ```
-╔════════════════════════════════════════════════════════════════╗
-║  Query: "What was the weather yesterday in Tokyo?"             ║
-╠════════════════════════════════════════════════════════════════╣
-║  Prompt: noGuidance                                            ║
-║  Tools: get_weather_by_city (guessed date)                     ║
-║  Result: ❌ Gave today's weather, not yesterday's              ║
-╠════════════════════════════════════════════════════════════════╣
-║  Prompt: explicitCoT                                           ║
-║  Tools: get_current_date → get_historical_weather              ║
-║  Result: ✅ Correct historical weather for yesterday           ║
-╚════════════════════════════════════════════════════════════════╝
+══════════════════════════════════════════════════════════════════════
+  SYSTEM PROMPT
+══════════════════════════════════════════════════════════════════════
+You are a helpful weather assistant.
+...
+══════════════════════════════════════════════════════════════════════
+
+User: What is the weather in Tokyo?
+
+──────────────────────────────────────────────────────────────────────
+Agent Reasoning (ReAct Cycle):
+──────────────────────────────────────────────────────────────────────
+
+[Step 1] ACTION: get_weather_by_city
+  Args: {"city":"Tokyo"}
+  OBSERVATION: {"city":"Tokyo","country":"Japan","temperature_celsius":2.5,...}
+
+──────────────────────────────────────────────────────────────────────
+Final Response:
+──────────────────────────────────────────────────────────────────────
+The current weather in Tokyo, Japan is:
+
+- **Temperature:** 2.5°C (about 36.5°F)
+- **Conditions:** Clear sky
+- **Wind Speed:** 3.4 km/h (light winds)
+
+It's a cold, clear night in Tokyo with very light winds!
+──────────────────────────────────────────────────────────────────────
 ```
 
-### Run
+### Why ReAct Works
+
+| Manual Tool Calling (Section 1-2) | ReAct Agent (Section 3) |
+|----------------------------------|------------------------|
+| Manual while loop for tools | Automatic tool loop |
+| Complex prompts to guide LLM | Simple prompts work fine |
+| No visible reasoning | Visible Thought/Action/Observation |
+| Brittle multi-step handling | Robust multi-step reasoning |
+
+### Demo Features
 
 ```bash
-npm run dev:prompt-engineering
+npm run dev:react-agent
 ```
 
 Select from:
-1. **Tool Selection** - Compare how prompts affect tool choice
-2. **Chain of Thought** - Test multi-step reasoning
-3. **Error Handling** - See graceful error patterns
-4. **Interactive Mode** - Test custom prompts
+1. **Single Query** - Run one query, see the full ReAct cycle
+2. **Prompt Comparison** - Compare minimal vs simple vs detailed prompts
+3. **Interactive Mode** - Chat with the agent
+4. **Architecture** - Learn how ReAct works
+
+### Tools
+
+| Tool | Description | Purpose |
+|------|-------------|---------|
+| `get_current_date` | Get current date/time | For calculating "yesterday", "last week" |
+| `get_weather_by_city` | Get current weather | City name lookup |
+| `get_weather_by_coordinates` | Get weather by lat/long | Precise location |
+| `get_historical_weather` | Weather for past dates | Data from 1940 to 5 days ago |
 
 ---
 
@@ -320,6 +363,16 @@ flowchart TB
         style S2 fill:#fff3e0
         style T2 fill:#fff3e0
     end
+
+    subgraph section3["Section 3: ReAct Agent"]
+        U3[User] --> R3[ReAct Agent]
+        R3 <-->|Automatic Loop| L3[LLM API]
+        R3 --> T3[Tools]
+        T3 --> W3[Weather API]
+
+        style R3 fill:#f3e5f5
+        style T3 fill:#f3e5f5
+    end
 ```
 
 ---
@@ -335,29 +388,22 @@ flowchart TB
 
 ## Key Differences
 
-| Aspect | Local Tools | MCP Server |
-|--------|------------|------------|
-| Architecture | Embedded in app | Standalone service |
-| Tool Definition | OpenAI JSON Schema | MCP + Zod schemas |
-| Discovery | Hardcoded in code | Dynamic via `listTools()` |
-| Reusability | Single application | Any MCP client |
-| Deployment | Monolithic | Microservices |
-| Protocol | OpenAI Chat API | MCP over HTTP |
+| Aspect | Local Tools | MCP Server | ReAct Agent |
+|--------|------------|------------|-------------|
+| Architecture | Embedded in app | Standalone service | Agent pattern |
+| Tool Handling | Manual loop | Manual loop | Automatic |
+| Reasoning | In prompts | In prompts | Built-in |
+| Multi-step | Manual orchestration | Manual orchestration | Automatic |
+| Framework | OpenAI SDK | MCP SDK | LangChain |
 
-## Configuration
-
-Create a `.env` file (copy from `.env.example`):
-
-```env
-LLM_API_BASE_URL=https://your-api-endpoint.com/v1
-LLM_API_KEY=your-api-key
-LLM_MODEL=claude-sonnet-4-5-20250929
-```
 
 ## Dependencies
 
 - `@modelcontextprotocol/sdk` - MCP TypeScript SDK
 - `openai` - OpenAI SDK (compatible with other providers)
+- `langchain` - LangChain framework for agents
+- `@langchain/openai` - LangChain OpenAI integration
+- `@langchain/core` - LangChain core utilities
 - `express` - HTTP server
 - `zod` - Schema validation
 
@@ -370,21 +416,21 @@ After exploring this demo, you will understand:
 ### Architecture Patterns
 - **Local Tools**: Best for simple apps, all-in-one deployment
 - **MCP Server**: Best for reusable tools, microservices architecture
+- **ReAct Agent**: Best for complex multi-step tasks requiring reasoning
 
-### Prompt Engineering
-- **Tool Selection**: How prompts guide the LLM to choose the right tool
-- **Chain of Thought**: Why step-by-step instructions improve multi-tool orchestration
-- **Error Handling**: How to make LLMs handle edge cases gracefully
+### Agent Patterns
+- **ReAct**: Interleaved reasoning and acting for robust tool use
+- **Simple Prompts**: Let the architecture handle complexity
+- **Visible Reasoning**: See the agent's thought process
 
 ### Trade-offs
-| More Detailed Prompts | Less Detailed Prompts |
-|----------------------|----------------------|
-| Better accuracy | Lower token cost |
-| Predictable behavior | Faster responses |
-| Higher token usage | May fail on edge cases |
+| Approach | Pros | Cons |
+|----------|------|------|
+| Manual Tool Loop | Full control, simple setup | Verbose code, brittle multi-step |
+| ReAct Agent | Automatic reasoning, robust | Requires LangChain, more abstraction |
 
 ### Best Practices
-1. **Always provide tool descriptions** - Help the LLM understand when to use each tool
-2. **Use chain-of-thought for multi-step tasks** - Break down complex queries
-3. **Validate before calling** - Prevent errors rather than handle them
-4. **Suggest alternatives on failure** - Always give users a path forward
+1. **Use ReAct for multi-step tasks** - The architecture handles reasoning
+2. **Keep prompts simple** - Don't over-engineer when using agents
+3. **Show the reasoning** - Debugging is easier when you see Thought/Action/Observation
+4. **Let the agent iterate** - It can recover from errors automatically

@@ -278,7 +278,7 @@ export async function runAgentWithStreaming(query: string, showPrompt: boolean =
       // Check for tool results (ToolMessage)
       else if (msg instanceof ToolMessage) {
         const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
-        console.log(`  OBSERVATION: ${content.substring(0, 200)}${content.length > 200 ? '...' : ''}`);
+        console.log(`  OBSERVATION: ${content}`);
       }
       // Check for final AI response (no tool calls)
       else if (msg instanceof AIMessage && msg.content && (!msg.tool_calls || msg.tool_calls.length === 0)) {
@@ -334,7 +334,7 @@ export async function runPromptComparison(query: string): Promise<void> {
     console.log('═'.repeat(70));
     console.log('\nPrompt:');
     console.log('─'.repeat(40));
-    console.log(prompt.substring(0, 200) + (prompt.length > 200 ? '...' : ''));
+    console.log(prompt);
     console.log('─'.repeat(40));
 
     const model = new ChatOpenAI({
@@ -373,7 +373,7 @@ export async function runPromptComparison(query: string): Promise<void> {
           if (msg instanceof AIMessage && msg.tool_calls && msg.tool_calls.length > 0) {
             toolCallCount += msg.tool_calls.length;
             for (const tc of msg.tool_calls) {
-              console.log(`  → ${tc.name}(${JSON.stringify(tc.args).substring(0, 50)}...)`);
+              console.log(`  → ${tc.name}(${JSON.stringify(tc.args)})`);
             }
           } else if (msg instanceof AIMessage && msg.content && (!msg.tool_calls || msg.tool_calls.length === 0)) {
             response = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
@@ -385,7 +385,7 @@ export async function runPromptComparison(query: string): Promise<void> {
 
       const duration = Date.now() - startTime;
       console.log(`\nResult:`);
-      console.log(response.substring(0, 300) + (response.length > 300 ? '...' : ''));
+      console.log(response);
       console.log(`\n[Tools: ${toolCallCount} | Time: ${duration}ms]`);
     } catch (error) {
       console.log(`\nError: ${error instanceof Error ? error.message : 'Unknown error'}`);
