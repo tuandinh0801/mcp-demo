@@ -117,3 +117,109 @@ export function getWeatherDescription(code: number): string {
   };
   return descriptions[code] || 'Unknown';
 }
+
+// ============================================================================
+// Historical Weather API (for Section 3: Prompt Engineering)
+// Uses Open-Meteo Archive API: https://open-meteo.com/en/docs/historical-weather-api
+// ============================================================================
+
+export interface HistoricalWeatherData {
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  daily: {
+    time: string[];
+    temperature_2m_max: number[];
+    temperature_2m_min: number[];
+    precipitation_sum: number[];
+    weathercode: number[];
+  };
+}
+
+export interface HistoricalWeatherError {
+  error: boolean;
+  reason: string;
+}
+
+/**
+ * Get historical weather data for a date range
+ * API supports dates from 1940-01-01 to approximately 5 days ago
+ *
+ * @param latitude - Latitude coordinate (-90 to 90)
+ * @param longitude - Longitude coordinate (-180 to 180)
+ * @param startDate - Start date in YYYY-MM-DD format
+ * @param endDate - End date in YYYY-MM-DD format
+ */
+export async function getHistoricalWeather(
+  latitude: number,
+  longitude: number,
+  startDate: string,
+  endDate: string
+): Promise<HistoricalWeatherData> {
+  const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${latitude}&longitude=${longitude}&start_date=${startDate}&end_date=${endDate}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weathercode&timezone=auto`;
+
+  const response = await fetch(url);
+  const data = await response.json();
+
+  if (data.error) {
+    throw new Error(data.reason || 'Failed to fetch historical weather');
+  }
+
+  return data as HistoricalWeatherData;
+}
+
+/**
+ * Get historical weather for a city by name
+ */
+export async function getHistoricalWeatherByCity(
+  cityName: string,
+  startDate: string,
+  endDate: string
+): Promise<{
+  location: GeocodingResult;
+  weather: HistoricalWeatherData;
+} | null> {
+  const location = await geocodeCity(cityName);
+  if (!location) return null;
+
+  const weather = await getHistoricalWeather(
+    location.latitude,
+    location.longitude,
+    startDate,
+    endDate
+  );
+  return { location, weather };
+}
+
+/**
+ * Validate if a date is within the historical API range
+ * Returns null if valid, or an error message if invalid
+ */
+export function validateHistoricalDateRange(
+  startDate: string,
+  endDate: string
+): string | null {
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  const now = new Date();
+  const minDate = new Date('1940-01-01');
+  const maxDate = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000); // 5 days ago
+
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+    return 'Invalid date format. Use YYYY-MM-DD.';
+  }
+
+  if (start < minDate) {
+    return `Start date must be after 1940-01-01. Historical data is only available from 1940.`;
+  }
+
+  if (end > maxDate) {
+    return `End date must be at least 5 days ago (before ${maxDate.toISOString().split('T')[0]}). Recent data has a processing delay.`;
+  }
+
+  if (start > end) {
+    return 'Start date must be before or equal to end date.';
+  }
+
+  return null; // Valid
+}

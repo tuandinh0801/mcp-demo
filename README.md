@@ -1,11 +1,12 @@
 # MCP Demo
 
-A TypeScript demo showing two approaches to tool integration with LLMs:
+A TypeScript demo showing three approaches to tool integration with LLMs:
 
 1. **Section 1: Local Tools** - Tools defined and executed locally with OpenAI SDK
 2. **Section 2: MCP Server** - Tools exposed via Model Context Protocol (HTTP)
+3. **Section 3: Prompt Engineering** - How prompts affect LLM tool usage behavior
 
-Both demos use the [Open-Meteo Weather API](https://open-meteo.com/) (free, no API key required).
+All demos use the [Open-Meteo Weather API](https://open-meteo.com/) (free, no API key required).
 
 ## Quick Start
 
@@ -21,6 +22,9 @@ npm run dev:mcp-server
 
 # Section 2: Test MCP client (in another terminal)
 npm run dev:mcp-client
+
+# Section 3: Run prompt engineering demo
+npm run dev:prompt-engineering
 ```
 
 ## Project Structure
@@ -28,17 +32,26 @@ npm run dev:mcp-client
 ```
 src/
 ├── shared/
-│   └── weather-api.ts          # Open-Meteo API client (shared)
+│   └── weather-api.ts              # Open-Meteo API client (current + historical)
 │
 ├── section1-local-tools/
-│   ├── index.ts                # Interactive demo entry point
-│   ├── tools.ts                # Tool definitions (OpenAI format)
-│   └── llm-client.ts           # OpenAI-compatible client
+│   ├── index.ts                    # Interactive demo entry point
+│   ├── tools.ts                    # Tool definitions (OpenAI format)
+│   └── llm-client.ts               # OpenAI-compatible client
 │
-└── section2-mcp-server/
-    ├── index.ts                # Server entry point
-    ├── server.ts               # MCP server with Express
-    └── client-example.ts       # Interactive MCP client
+├── section2-mcp-server/
+│   ├── index.ts                    # Server entry point
+│   ├── server.ts                   # MCP server with Express
+│   └── client-example.ts           # Interactive MCP client
+│
+└── section3-prompt-engineering/
+    ├── index.ts                    # Interactive demo menu
+    ├── tools.ts                    # Extended tools (+ date, historical)
+    ├── demo-runner.ts              # Comparison logic
+    └── prompts/
+        ├── tool-selection.ts       # Pattern 1 prompts
+        ├── chain-of-thought.ts     # Pattern 2 prompts
+        └── error-handling.ts       # Pattern 3 prompts
 ```
 
 ---
@@ -179,6 +192,109 @@ Then type your weather questions interactively - just like Section 1!
 
 ---
 
+## Section 3: Prompt Engineering
+
+This section demonstrates how different system prompts affect LLM behavior when using tools. It includes side-by-side comparisons to show the impact of prompt design.
+
+### New Tools
+
+| Tool | Description | Purpose |
+|------|-------------|---------|
+| `get_current_date` | Get current date/time | For calculating "yesterday", "last week" |
+| `get_historical_weather` | Weather for past dates | Data from 1940 to 5 days ago |
+
+### Pattern 1: Tool Selection
+
+How prompts guide which tool the LLM picks:
+
+```mermaid
+flowchart LR
+    Q["Weather in Paris?"]
+
+    subgraph minimal["Minimal Prompt"]
+        M[LLM decides freely]
+    end
+
+    subgraph guided["Guided Prompt"]
+        G[Follow decision tree]
+    end
+
+    Q --> minimal --> R1[get_weather_by_city]
+    Q --> guided --> R2[get_weather_by_city]
+
+    style minimal fill:#ffcdd2
+    style guided fill:#c8e6c9
+```
+
+### Pattern 2: Chain of Thought
+
+Multi-step reasoning for complex queries like "What was the weather yesterday in Tokyo?"
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant LLM
+    participant T1 as get_current_date
+    participant T2 as get_historical_weather
+
+    User->>LLM: "Weather yesterday in Tokyo?"
+
+    Note over LLM: Without CoT prompt:<br/>May guess dates or fail
+
+    Note over LLM: With CoT prompt:<br/>Step-by-step reasoning
+
+    LLM->>T1: get_current_date()
+    T1-->>LLM: {date: "2024-01-15"}
+
+    Note over LLM: Calculate: yesterday = 2024-01-14
+
+    LLM->>T2: get_historical_weather({city: "Tokyo", date: "2024-01-14"})
+    T2-->>LLM: {temp_max: 8, temp_min: 2, condition: "Clear"}
+
+    LLM->>User: "Yesterday (Jan 14) in Tokyo was 2-8°C and clear."
+```
+
+### Pattern 3: Error Handling
+
+Graceful handling of edge cases:
+
+| Prompt Style | Behavior | User Experience |
+|--------------|----------|-----------------|
+| No Handling | Raw API errors | Confusing |
+| Basic | Apologizes | Acceptable |
+| Proactive | Validates first | Good |
+| Graceful | Explains + suggests alternatives | Excellent |
+
+### Example Output
+
+```
+╔════════════════════════════════════════════════════════════════╗
+║  Query: "What was the weather yesterday in Tokyo?"             ║
+╠════════════════════════════════════════════════════════════════╣
+║  Prompt: noGuidance                                            ║
+║  Tools: get_weather_by_city (guessed date)                     ║
+║  Result: ❌ Gave today's weather, not yesterday's              ║
+╠════════════════════════════════════════════════════════════════╣
+║  Prompt: explicitCoT                                           ║
+║  Tools: get_current_date → get_historical_weather              ║
+║  Result: ✅ Correct historical weather for yesterday           ║
+╚════════════════════════════════════════════════════════════════╝
+```
+
+### Run
+
+```bash
+npm run dev:prompt-engineering
+```
+
+Select from:
+1. **Tool Selection** - Compare how prompts affect tool choice
+2. **Chain of Thought** - Test multi-step reasoning
+3. **Error Handling** - See graceful error patterns
+4. **Interactive Mode** - Test custom prompts
+
+---
+
 ## Architecture Comparison
 
 ```mermaid
@@ -210,10 +326,12 @@ flowchart TB
 
 ## Available Tools
 
-| Tool | Description | Input |
-|------|-------------|-------|
-| `get_weather_by_city` | Get weather for a city | `{ city: string }` |
-| `get_weather_by_coordinates` | Get weather by coordinates | `{ latitude: number, longitude: number }` |
+| Tool | Description | Input | Section |
+|------|-------------|-------|---------|
+| `get_weather_by_city` | Get current weather for a city | `{ city: string }` | 1, 2, 3 |
+| `get_weather_by_coordinates` | Get current weather by coordinates | `{ latitude, longitude }` | 1, 2, 3 |
+| `get_current_date` | Get current date/time | `{ timezone?: string }` | 3 |
+| `get_historical_weather` | Get past weather (1940 to 5 days ago) | `{ city, start_date, end_date }` | 3 |
 
 ## Key Differences
 
@@ -242,3 +360,31 @@ LLM_MODEL=claude-sonnet-4-5-20250929
 - `openai` - OpenAI SDK (compatible with other providers)
 - `express` - HTTP server
 - `zod` - Schema validation
+
+---
+
+## Learning Takeaways
+
+After exploring this demo, you will understand:
+
+### Architecture Patterns
+- **Local Tools**: Best for simple apps, all-in-one deployment
+- **MCP Server**: Best for reusable tools, microservices architecture
+
+### Prompt Engineering
+- **Tool Selection**: How prompts guide the LLM to choose the right tool
+- **Chain of Thought**: Why step-by-step instructions improve multi-tool orchestration
+- **Error Handling**: How to make LLMs handle edge cases gracefully
+
+### Trade-offs
+| More Detailed Prompts | Less Detailed Prompts |
+|----------------------|----------------------|
+| Better accuracy | Lower token cost |
+| Predictable behavior | Faster responses |
+| Higher token usage | May fail on edge cases |
+
+### Best Practices
+1. **Always provide tool descriptions** - Help the LLM understand when to use each tool
+2. **Use chain-of-thought for multi-step tasks** - Break down complex queries
+3. **Validate before calling** - Prevent errors rather than handle them
+4. **Suggest alternatives on failure** - Always give users a path forward
